@@ -848,6 +848,7 @@
   <div class="lp-header">
     <h3><span id="lp-title">Remorques sur site</span> (<span id="lp-count">0</span>)</h3>
     <button class="btn btn-ghost" id="btn-lp-export" title="Exporter / envoyer par mail" style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700;"><svg class="i" style="width:15px;height:15px;"><use href="#i-mail"/></svg>Exporter</button>
+    <button class="btn btn-ghost" id="btn-lp-chaussea" title="Planning de livraison Chaussea" style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700;">📅 Planning</button>
     <button class="btn btn-ghost" id="btn-list-close" style="padding:4px 8px;"><svg class="i"><use href="#i-x"/></svg></button>
   </div>
   <div class="lp-search"><input type="text" id="lp-search-input" placeholder="Rechercher n°, client..."></div>
@@ -1584,6 +1585,7 @@ const STORAGE_KEY_DOCKS_CONFIG = "yard:docks-config";
 const STORAGE_KEY_DOCK_OCCUPANCY = "yard:dock-occupancy";
 let dbActiveFilters = new Set(); // vide = "Tous"
 let mailDirectory = { contacts: [], groups: [] }; // carnet d'adresses mail (contacts + groupes)
+let chausseaPlan = {}, chausseaSync = null, chPending = false;
 let containerList = []; // numéros de containers connus (compacts, ex. TMLA4551000) : sert aux suggestions à l'encodage
 function migrateFilters(cfg) {
   // ajoute une seule fois le filtre « En cours de chargement » aux filtres déjà enregistrés
@@ -1625,7 +1627,8 @@ const PERMISSION_DEFS = [
   { key: 'usersViewCodes', label: '🔑 Voir les codes des utilisateurs existants' },
   { key: 'usersDelete', label: '🗑️ Supprimer un profil utilisateur' },
   { key: 'deletePhotos', label: '🗑 Supprimer des photos' },
-  { key: 'mailManage', label: '✉️ Gérer les adresses et groupes mail (export)' }
+  { key: 'mailManage', label: '✉️ Gérer les adresses et groupes mail (export)' },
+  { key: 'chausseaPlan', label: '📅 Modifier le planning de livraison Chaussea' }
 ];
 function hasPermission(key) {
   return !!(currentUser && currentUser.permissions && currentUser.permissions[key]);
@@ -1737,6 +1740,7 @@ async function loadAll(preFetched) {
   clientPresets = Array.isArray(d.clientPresets) ? d.clientPresets : [];
   filtersConfig = (d.filtersConfig && typeof d.filtersConfig === 'object') ? migrateFilters(JSON.parse(JSON.stringify(d.filtersConfig).replace(/À charger/g, 'En cours de chargement'))) : null;
   if (Array.isArray(d.containerList)) containerList = d.containerList;
+  if (d.chausseaPlan && typeof d.chausseaPlan === 'object') chausseaPlan = d.chausseaPlan; chausseaSync = d.chausseaSync || null;
   if (d.mailDirectory && Array.isArray(d.mailDirectory.contacts)) mailDirectory = { contacts: d.mailDirectory.contacts, groups: Array.isArray(d.mailDirectory.groups) ? d.mailDirectory.groups : [] };
   try { renderFilterBars(); } catch (e) {}
   contentPresetsByClient = d.contentPresets || {};
@@ -2062,6 +2066,7 @@ function applyFreshState(d) {
     if (d.contentPresets && typeof d.contentPresets === 'object') contentPresetsByClient = d.contentPresets;
     if (d.filtersConfig && typeof d.filtersConfig === 'object') { filtersConfig = migrateFilters(JSON.parse(JSON.stringify(d.filtersConfig).replace(/À charger/g, 'En cours de chargement'))); renderFilterBars(); }
     if (Array.isArray(d.containerList)) containerList = d.containerList;
+    if (!chPending) { if (d.chausseaPlan && typeof d.chausseaPlan === 'object') chausseaPlan = d.chausseaPlan; chausseaSync = d.chausseaSync || null; try { chRefresh(); } catch (e) {} }
     if (d.mailDirectory && Array.isArray(d.mailDirectory.contacts) && typeof mdModalOpen !== 'undefined' && !mdModalOpen) mailDirectory = { contacts: d.mailDirectory.contacts, groups: Array.isArray(d.mailDirectory.groups) ? d.mailDirectory.groups : [] };
   } catch (e) { console.warn('refresh listes', e); }
   const newOcc = d.occupancy || {};
@@ -2889,7 +2894,7 @@ document.getElementById('btn-filters-config-close').onclick = () => { filtersCon
 // ---------- EXPORT / ENVOI PAR MAIL DE LA LISTE ----------
 const exportModal = document.getElementById('export-modal');
 // Version de l'app + mise à jour automatique (évite de garder une ancienne copie en cache).
-const APP_VERSION = "2026-11-27-ocr-57";
+const APP_VERSION = "2026-12-07-ocr-58";
 (function () {
   try {
     fetch(location.pathname + '?nocache=' + Date.now(), { cache: 'no-store' }).then(r => r.text()).then(t => {
@@ -3253,6 +3258,75 @@ function openExportModal() {
 }
 function closeExportModal() { exportModal.classList.remove('open'); overlay.classList.remove('show'); }
 document.getElementById('btn-lp-export').onclick = openExportModal;
+
+// ===== Planning de livraison Chaussea (remorques « Chargé ») =====
+function chItems() {
+  const out = [];
+  const isCh = c => /chauss[ée]a/i.test(String(c || '').normalize('NFC'));
+  Object.entries(occupancy).forEach(([n, d]) => { if (d.status === 'charge' && d.trailer && isCh(d.client)) out.push({ num: d.trailer, loc: 'Emplacement ' + n, time: d.time || '' }); });
+  Object.entries(freeTrailers).forEach(([n, d]) => { if (d.status === 'charge' && d.trailer && isCh(d.client)) out.push({ num: d.trailer, loc: 'Zone libre', time: d.time || '' }); });
+  Object.entries(dockOccupancy).forEach(([n, d]) => { if (d.status === 'charge' && d.trailer && isCh(d.client)) out.push({ num: d.trailer, loc: 'Quai Q' + n, time: d.time || '' }); });
+  const pl = k => chausseaPlan[k] || {};
+  out.sort((a, b) => { const A = pl(a.num), B = pl(b.num); const pa = A.p == null ? 1e9 : A.p, pb = B.p == null ? 1e9 : B.p; if (pa !== pb) return pa - pb; const da = A.d || '9', db = B.d || '9'; if (da !== db) return da < db ? -1 : 1; return String(a.time) < String(b.time) ? -1 : 1; });
+  return out;
+}
+const chFmtD = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '';
+function chBadge(it) {
+  if (!it || it.status !== 'charge' || !it.trailer || !/chauss[ée]a/i.test(it.client || '')) return '';
+  const e = chausseaPlan[it.trailer]; if (!e || (e.p == null && !e.d)) return '';
+  return '📅 ' + (e.p != null ? '#' + e.p : '') + (e.p != null && e.d ? ' · ' : '') + (e.d ? 'livr. ' + chFmtD(e.d) : '');
+}
+let chTimer = null;
+function chSaveSoon() { chPending = true; clearTimeout(chTimer); chTimer = setTimeout(async () => { try { await backendSave('saveChausseaPlan', 'chausseaPlan', chausseaPlan); } finally { chPending = false; } }, 600); }
+function chSyncText() {
+  const s = chausseaSync; if (!s || s.off) return 'Excel : non connecté (planning disponible dans l\'app uniquement)';
+  const t = s.at ? new Date(s.at).toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' }) : '';
+  return s.ok ? '✅ Excel synchronisé à ' + t : '⚠️ Excel : ' + (s.err || 'erreur');
+}
+function chRefresh() {
+  const m = document.getElementById('ch-modal'); if (!m || !m.classList.contains('open')) return;
+  if (m.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) { document.getElementById('ch-sync').textContent = chSyncText(); return; }
+  chRender();
+}
+function chRender() {
+  const can = hasPermission('chausseaPlan'), items = chItems();
+  const rows = items.map((it, i) => { const e = chausseaPlan[it.num] || {}; const dis = can ? '' : ' disabled';
+    return '<div style="border:1px solid var(--panel-hair,#ddd);border-radius:10px;padding:8px 10px;margin-bottom:8px;">' +
+      '<div style="display:flex;justify-content:space-between;font-weight:800;"><span>' + (i + 1) + '. ' + String(it.num).replace(/</g, '&lt;') + '</span><span style="font-weight:600;font-size:12px;opacity:.7">' + it.loc + '</span></div>' +
+      '<div style="display:flex;gap:6px;margin-top:6px;">' +
+      '<input data-k="' + String(it.num).replace(/"/g, '&quot;') + '" data-f="p" type="number" min="1" inputmode="numeric" placeholder="Priorité" value="' + (e.p == null ? '' : e.p) + '" style="width:80px;padding:6px;"' + dis + '>' +
+      '<input data-k="' + String(it.num).replace(/"/g, '&quot;') + '" data-f="d" type="date" value="' + (e.d || '') + '" title="Date de livraison" style="flex:1;padding:6px;"' + dis + '></div>' +
+      '<input data-k="' + String(it.num).replace(/"/g, '&quot;') + '" data-f="n" type="text" placeholder="Remarque" value="' + String(e.n || '').replace(/"/g, '&quot;') + '" style="width:100%;margin-top:6px;padding:6px;box-sizing:border-box;"' + dis + '></div>'; }).join('');
+  document.getElementById('ch-list').innerHTML = rows || '<div style="opacity:.6;padding:14px;text-align:center;">Aucune remorque Chaussea au statut « Chargé »</div>';
+  document.getElementById('ch-sync').textContent = chSyncText();
+}
+function openChausseaModal() {
+  let m = document.getElementById('ch-modal');
+  if (!m) {
+    m = document.createElement('div'); m.id = 'ch-modal';
+    m.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.5);display:none;align-items:flex-end;justify-content:center;';
+    m.innerHTML = '<div style="background:var(--panel,#fff);color:inherit;width:min(560px,100%);max-height:88vh;display:flex;flex-direction:column;border-radius:16px 16px 0 0;padding:14px 16px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><b style="font-size:16px;">📅 Planning de livraison Chaussea</b><button class="btn btn-ghost" id="ch-close">✕</button></div>' +
+      '<div style="font-size:12px;opacity:.75;margin-bottom:8px;">Remorques « Chargé » · priorité 1 = à livrer en premier · date = jour d\'arrivée chez le client</div>' +
+      '<div id="ch-list" style="overflow-y:auto;flex:1;"></div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-size:12px;"><span id="ch-sync"></span><button class="btn btn-ghost" id="ch-now" style="font-size:12px;">🔄 Synchroniser</button></div></div>';
+    document.body.appendChild(m);
+    const style = document.createElement('style'); style.textContent = '#ch-modal.open{display:flex!important}'; document.head.appendChild(style);
+    m.addEventListener('click', e => { if (e.target === m) m.classList.remove('open'); });
+    m.querySelector('#ch-close').onclick = () => m.classList.remove('open');
+    m.querySelector('#ch-now').onclick = async () => { const b = m.querySelector('#ch-now'); b.disabled = true; try { await apiFetch(APPS_SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'syncChaussea' }) }); toast('Synchronisation demandée'); } catch (e) { toast('Échec synchronisation'); } b.disabled = false; };
+    m.addEventListener('input', e => {
+      const t = e.target; if (!t.dataset || !t.dataset.k) return;
+      const k = t.dataset.k, f = t.dataset.f; const cur = Object.assign({ p: null, d: '', n: '' }, chausseaPlan[k] || {});
+      if (f === 'p') { const v = parseInt(t.value, 10); cur.p = isFinite(v) && v > 0 ? v : null; } else if (f === 'd') cur.d = t.value || ''; else cur.n = t.value;
+      chausseaPlan[k] = cur; chSaveSoon();
+    });
+    m.addEventListener('change', e => { if (e.target.dataset && e.target.dataset.f === 'p') setTimeout(chRender, 700); });
+  }
+  m.classList.add('open'); chRender();
+}
+document.getElementById('btn-lp-chaussea').onclick = openChausseaModal;
+
 document.getElementById('btn-export-close').onclick = closeExportModal;
 ['ex-title', 'ex-col-type', 'ex-col-plate', 'ex-col-loc', 'ex-col-status', 'ex-col-ct', 'ex-col-days', 'ex-col-notes', 'ex-col-comments', 'ex-col-photos'].forEach(id => document.getElementById(id).addEventListener('input', renderExportPreview));
 // Fichier .eml en brouillon (X-Unsent) : s'ouvre dans Outlook installé sur le PC par simple double-clic,
@@ -4842,6 +4916,7 @@ function renderListPanel() {
           <button class="lp-icon-btn" data-action="detail" title="Voir le détail">👁️</button>
         </div>
       </div>
+      ${chBadge(it) ? `<div class="lp-meta" style="font-weight:700;color:#60a5fa;">${chBadge(it)}</div>` : ''}
       ${(it.comments && it.comments.length) ? `<div class="lp-meta">💬 ${it.comments[it.comments.length-1].text}</div>` : ''}
     `;
     const targetKey = it._target.type === 'spot' ? 'spot-' + it._target.id : (it._target.type === 'dock' ? 'dock-' + it._target.id : 'free-' + it._target.id);
