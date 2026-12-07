@@ -848,7 +848,7 @@
   <div class="lp-header">
     <h3><span id="lp-title">Remorques sur site</span> (<span id="lp-count">0</span>)</h3>
     <button class="btn btn-ghost" id="btn-lp-export" title="Exporter / envoyer par mail" style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700;"><svg class="i" style="width:15px;height:15px;"><use href="#i-mail"/></svg>Exporter</button>
-    <button class="btn btn-ghost" id="btn-lp-chaussea" title="Planning de livraison Chaussea" style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700;">📅 Planning</button>
+    <button class="btn btn-ghost" id="btn-lp-chaussea" title="Priorités et dates de livraison (remorques de la liste affichée)" style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700;">📅 Planning</button>
     <button class="btn btn-ghost" id="btn-list-close" style="padding:4px 8px;"><svg class="i"><use href="#i-x"/></svg></button>
   </div>
   <div class="lp-search"><input type="text" id="lp-search-input" placeholder="Rechercher n°, client..."></div>
@@ -1628,7 +1628,7 @@ const PERMISSION_DEFS = [
   { key: 'usersDelete', label: '🗑️ Supprimer un profil utilisateur' },
   { key: 'deletePhotos', label: '🗑 Supprimer des photos' },
   { key: 'mailManage', label: '✉️ Gérer les adresses et groupes mail (export)' },
-  { key: 'chausseaPlan', label: '📅 Modifier le planning de livraison Chaussea' }
+  { key: 'chausseaPlan', label: '📅 Modifier le planning de livraison (priorités et dates)' }
 ];
 function hasPermission(key) {
   return !!(currentUser && currentUser.permissions && currentUser.permissions[key]);
@@ -3263,25 +3263,23 @@ function closeExportModal() { exportModal.classList.remove('open'); overlay.clas
 document.getElementById('btn-lp-export').onclick = openExportModal;
 
 // ===== Planning de livraison Chaussea (remorques « Chargé ») =====
-function chItems() {
-  const out = [];
-  const isCh = c => /chauss[ée]a/i.test(String(c || '').normalize('NFC'));
-  Object.entries(occupancy).forEach(([n, d]) => { if (d.status === 'charge' && d.trailer && isCh(d.client)) out.push({ num: d.trailer, loc: 'Emplacement ' + n, time: d.time || '' }); });
-  Object.entries(freeTrailers).forEach(([n, d]) => { if (d.status === 'charge' && d.trailer && isCh(d.client)) out.push({ num: d.trailer, loc: 'Zone libre', time: d.time || '' }); });
-  Object.entries(dockOccupancy).forEach(([n, d]) => { if (d.status === 'charge' && d.trailer && isCh(d.client)) out.push({ num: d.trailer, loc: 'Quai Q' + n, time: d.time || '' }); });
+function chAllNums() { const s = {}; [occupancy, freeTrailers, dockOccupancy].forEach(o => Object.values(o).forEach(d => { if (d && d.trailer) s[d.trailer] = 1; })); return s; }
+function chItems() { // toutes les remorques de la liste actuellement affichée (filtres/recherche inclus)
+  const seen = {}, out = [], stL = { pleine: 'À vider', vide: 'Vide', fleet: 'Bloqué', charge: 'Chargé', achar: 'En cours de chargement' };
+  lastListExport.forEach((it, i) => { if (!it.trailer || seen[it.trailer]) return; seen[it.trailer] = 1; out.push({ num: it.trailer, loc: it.label || '', sub: [it.client, stL[it.status]].filter(Boolean).join(' · '), i }); });
   const pl = k => chausseaPlan[k] || {};
-  out.sort((a, b) => { const A = pl(a.num), B = pl(b.num); const pa = A.p == null ? 1e9 : A.p, pb = B.p == null ? 1e9 : B.p; if (pa !== pb) return pa - pb; const da = A.d || '9', db = B.d || '9'; if (da !== db) return da < db ? -1 : 1; return String(a.time) < String(b.time) ? -1 : 1; });
+  out.sort((a, b) => { const A = pl(a.num), B = pl(b.num); const pa = A.p == null ? 1e9 : A.p, pb = B.p == null ? 1e9 : B.p; if (pa !== pb) return pa - pb; const da = A.d || '9', db = B.d || '9'; if (da !== db) return da < db ? -1 : 1; return a.i - b.i; });
   return out;
 }
 const chFmtD = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '';
 function chBadge(it) {
-  if (!it || it.status !== 'charge' || !it.trailer || !/chauss[ée]a/i.test(it.client || '')) return '';
+  if (!it || !it.trailer) return '';
   const e = chausseaPlan[it.trailer]; if (!e || (e.p == null && !e.d)) return '';
   return (e.p != null ? '🔥 PRIORITÉ ' + e.p : '') + (e.p != null && e.d ? ' · ' : '') + (e.d ? '🚚 À LIVRER LE ' + chFmtD(e.d) : '');
 }
-const chPlanOf = it => (it && it.status === 'charge' && it.trailer && /chauss[ée]a/i.test(it.client || '') && chausseaPlan[it.trailer]) || null;
+const chPlanOf = it => (it && it.trailer && chausseaPlan[it.trailer]) || null;
 let chTimer = null;
-function chPrune() { const ok = {}; chItems().forEach(i => { ok[i.num] = 1; }); let ch = false; Object.keys(chausseaPlan).forEach(k => { if (!ok[k]) { delete chausseaPlan[k]; ch = true; } }); return ch; }
+function chPrune() { const ok = chAllNums(); let ch = false; Object.keys(chausseaPlan).forEach(k => { if (!ok[k]) { delete chausseaPlan[k]; ch = true; } }); return ch; }
 function chSaveSoon() { if (Object.keys(occupancy).length + Object.keys(freeTrailers).length + Object.keys(dockOccupancy).length > 0) chPrune(); chPending = true; clearTimeout(chTimer); chTimer = setTimeout(async () => { try { await backendSave('saveChausseaPlan', 'chausseaPlan', chausseaPlan); } finally { chPending = false; } }, 600); }
 function chSyncText() { return hasPermission('chausseaPlan') ? '' : 'Lecture seule'; }
 function chRefresh() {
@@ -3293,12 +3291,12 @@ function chRender() {
   const can = hasPermission('chausseaPlan'), items = chItems();
   const rows = items.map((it, i) => { const e = chausseaPlan[it.num] || {}; const dis = can ? '' : ' disabled';
     return '<div style="border:1px solid var(--panel-hair,#ddd);border-radius:10px;padding:8px 10px;margin-bottom:8px;">' +
-      '<div style="display:flex;justify-content:space-between;font-weight:800;"><span>' + (i + 1) + '. ' + String(it.num).replace(/</g, '&lt;') + '</span><span style="font-weight:600;font-size:12px;opacity:.7">' + it.loc + '</span></div>' +
+      '<div style="display:flex;justify-content:space-between;font-weight:800;"><span>' + (i + 1) + '. ' + String(it.num).replace(/</g, '&lt;') + '</span><span style="font-weight:600;font-size:12px;opacity:.7">' + it.loc + '</span></div>' + '<div style="font-size:12px;opacity:.7">' + String(it.sub).replace(/</g, '&lt;') + '</div>' +
       '<div style="display:flex;gap:6px;margin-top:6px;">' +
       '<input data-k="' + String(it.num).replace(/"/g, '&quot;') + '" data-f="p" type="number" min="1" inputmode="numeric" placeholder="Priorité" value="' + (e.p == null ? '' : e.p) + '" style="width:80px;padding:6px;"' + dis + '>' +
       '<input data-k="' + String(it.num).replace(/"/g, '&quot;') + '" data-f="d" type="date" value="' + (e.d || '') + '" title="Date de livraison" style="flex:1;padding:6px;"' + dis + '></div>' +
       '<input data-k="' + String(it.num).replace(/"/g, '&quot;') + '" data-f="n" type="text" placeholder="Remarque" value="' + String(e.n || '').replace(/"/g, '&quot;') + '" style="width:100%;margin-top:6px;padding:6px;box-sizing:border-box;"' + dis + '></div>'; }).join('');
-  document.getElementById('ch-list').innerHTML = rows || '<div style="opacity:.6;padding:14px;text-align:center;">Aucune remorque Chaussea au statut « Chargé »</div>';
+  document.getElementById('ch-list').innerHTML = rows || '<div style="opacity:.6;padding:14px;text-align:center;">Aucune remorque dans la liste affichée</div>';
   document.getElementById('ch-sync').textContent = chSyncText();
 }
 function openChausseaModal() {
@@ -3307,8 +3305,8 @@ function openChausseaModal() {
     m = document.createElement('div'); m.id = 'ch-modal';
     m.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.5);display:none;align-items:flex-end;justify-content:center;';
     m.innerHTML = '<div style="background:var(--panel,#fff);color:inherit;width:min(560px,100%);max-height:88vh;display:flex;flex-direction:column;border-radius:16px 16px 0 0;padding:14px 16px;">' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><b style="font-size:16px;">📅 Planning de livraison Chaussea</b><button class="btn btn-ghost" id="ch-close">✕</button></div>' +
-      '<div style="font-size:12px;opacity:.75;margin-bottom:8px;">Remorques « Chargé » · priorité 1 = à livrer en premier · date = jour d\'arrivée chez le client</div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><b style="font-size:16px;">📅 Planning de livraison</b><button class="btn btn-ghost" id="ch-close">✕</button></div>' +
+      '<div style="font-size:12px;opacity:.75;margin-bottom:8px;">Remorques de la liste affichée (filtres appliqués) · priorité 1 = à livrer en premier · date = jour d\'arrivée chez le client</div>' +
       '<div id="ch-list" style="overflow-y:auto;flex:1;"></div>' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-size:12px;"><span id="ch-sync"></span></div></div>';
     document.body.appendChild(m);
