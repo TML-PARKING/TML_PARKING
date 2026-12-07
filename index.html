@@ -3278,11 +3278,7 @@ function chBadge(it) {
 }
 let chTimer = null;
 function chSaveSoon() { chPending = true; clearTimeout(chTimer); chTimer = setTimeout(async () => { try { await backendSave('saveChausseaPlan', 'chausseaPlan', chausseaPlan); } finally { chPending = false; } }, 600); }
-function chSyncText() {
-  const s = chausseaSync; if (!s || s.off) return 'Excel : non connecté (planning disponible dans l\'app uniquement)';
-  const t = s.at ? new Date(s.at).toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' }) : '';
-  return s.ok ? '✅ Excel synchronisé à ' + t : '⚠️ Excel : ' + (s.err || 'erreur');
-}
+function chSyncText() { return hasPermission('chausseaPlan') ? '' : 'Lecture seule'; }
 function chRefresh() {
   const m = document.getElementById('ch-modal'); if (!m || !m.classList.contains('open')) return;
   if (m.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) { document.getElementById('ch-sync').textContent = chSyncText(); return; }
@@ -3309,12 +3305,11 @@ function openChausseaModal() {
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><b style="font-size:16px;">📅 Planning de livraison Chaussea</b><button class="btn btn-ghost" id="ch-close">✕</button></div>' +
       '<div style="font-size:12px;opacity:.75;margin-bottom:8px;">Remorques « Chargé » · priorité 1 = à livrer en premier · date = jour d\'arrivée chez le client</div>' +
       '<div id="ch-list" style="overflow-y:auto;flex:1;"></div>' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-size:12px;"><span id="ch-sync"></span><button class="btn btn-ghost" id="ch-now" style="font-size:12px;">🔄 Synchroniser</button></div></div>';
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-size:12px;"><span id="ch-sync"></span></div></div>';
     document.body.appendChild(m);
     const style = document.createElement('style'); style.textContent = '#ch-modal.open{display:flex!important}'; document.head.appendChild(style);
     m.addEventListener('click', e => { if (e.target === m) m.classList.remove('open'); });
     m.querySelector('#ch-close').onclick = () => m.classList.remove('open');
-    m.querySelector('#ch-now').onclick = async () => { const b = m.querySelector('#ch-now'); b.disabled = true; try { await apiFetch(APPS_SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'syncChaussea' }) }); toast('Synchronisation demandée'); } catch (e) { toast('Échec synchronisation'); } b.disabled = false; };
     m.addEventListener('input', e => {
       const t = e.target; if (!t.dataset || !t.dataset.k) return;
       const k = t.dataset.k, f = t.dataset.f; const cur = Object.assign({ p: null, d: '', n: '' }, chausseaPlan[k] || {});
