@@ -2956,7 +2956,7 @@ function exCtCell(it) {
   return (st.level === 'nok' ? 'Expiré' : st.level === 'soon' ? 'Bientôt' : 'OK') + ' · ' + ds;
 }
 const exStCol = { 'À vider': '#dc2626', 'Vide': '#16a34a', 'Chargé': '#2563eb', 'En cours de chargement': '#ca8a04', 'Bloqué': '#6b7280' };
-const exCellColor = c => /^OK ·/.test(c) ? '#16a34a' : /^Bientôt ·/.test(c) ? '#ea580c' : /^Expiré ·/.test(c) ? '#dc2626' : null;
+const exCellColor = c => /^PRIO \d/.test(c) ? '#dc2626' : /^OK ·/.test(c) ? '#16a34a' : /^Bientôt ·/.test(c) ? '#ea580c' : /^Expiré ·/.test(c) ? '#dc2626' : null;
 // Cellule « Commentaires » : commentaires saisis à la main (les mouvements automatiques sont ignorés)
 function exCommentsCell(it) {
   return (it.comments || []).filter(c => c && c.text && !c.auto).map(c => c.text.replace(/\s+/g, ' ').trim()).join(' · ');
@@ -2965,6 +2965,8 @@ function exRows() {
   const cols = { type: document.getElementById('ex-col-type').checked, plate: document.getElementById('ex-col-plate').checked, loc: document.getElementById('ex-col-loc').checked, status: document.getElementById('ex-col-status').checked, days: document.getElementById('ex-col-days').checked, notes: document.getElementById('ex-col-notes').checked, ct: document.getElementById('ex-col-ct').checked, comments: document.getElementById('ex-col-comments').checked };
   const hasV = lastListExport.some(it => kindOf(it) === 'vehicle'), hasT = lastListExport.some(it => kindOf(it) === 'trailer');
   const head = [hasV && hasT ? 'N° remorque / camion' : hasV ? 'N° camion' : 'N° remorque'];
+  cols.prio = lastListExport.some(it => { const e = chPlanOf(it); return e && e.p != null; }); cols.liv = lastListExport.some(it => { const e = chPlanOf(it); return e && e.d; });
+  if (cols.prio) head.push('PRIORITÉ'); if (cols.liv) head.push('Livraison');
   if (cols.type) head.push('Type');
   cols.container = lastListExport.some(it => contOf(it));
   if (cols.plate) head.push('Plaque');
@@ -2977,6 +2979,7 @@ function exRows() {
   const mkRow = it => {
     const loc = it._target.type === 'spot' ? 'Parking P' + it._target.id : (it._target.type === 'dock' ? 'Quai Q' + it._target.id : 'Zone libre');
     const r = [it.trailer || '(sans n°)'];
+    { const e = chPlanOf(it) || {}; if (cols.prio) r.push(e.p != null ? 'PRIO ' + e.p : ''); if (cols.liv) r.push(e.d ? e.d.slice(8, 10) + '/' + e.d.slice(5, 7) + '/' + e.d.slice(0, 4) : ''); }
     if (cols.type) r.push(exTypeCell(it));
     if (cols.plate) r.push((it.trailer && trailerDB[it.trailer] && trailerDB[it.trailer].plate) || '');
     if (cols.container) r.push(contOf(it));
@@ -3274,10 +3277,12 @@ const chFmtD = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '';
 function chBadge(it) {
   if (!it || it.status !== 'charge' || !it.trailer || !/chauss[ée]a/i.test(it.client || '')) return '';
   const e = chausseaPlan[it.trailer]; if (!e || (e.p == null && !e.d)) return '';
-  return '📅 ' + (e.p != null ? '#' + e.p : '') + (e.p != null && e.d ? ' · ' : '') + (e.d ? 'livr. ' + chFmtD(e.d) : '');
+  return (e.p != null ? '🔥 PRIORITÉ ' + e.p : '') + (e.p != null && e.d ? ' · ' : '') + (e.d ? '🚚 À LIVRER LE ' + chFmtD(e.d) : '');
 }
+const chPlanOf = it => (it && it.status === 'charge' && it.trailer && /chauss[ée]a/i.test(it.client || '') && chausseaPlan[it.trailer]) || null;
 let chTimer = null;
-function chSaveSoon() { chPending = true; clearTimeout(chTimer); chTimer = setTimeout(async () => { try { await backendSave('saveChausseaPlan', 'chausseaPlan', chausseaPlan); } finally { chPending = false; } }, 600); }
+function chPrune() { const ok = {}; chItems().forEach(i => { ok[i.num] = 1; }); let ch = false; Object.keys(chausseaPlan).forEach(k => { if (!ok[k]) { delete chausseaPlan[k]; ch = true; } }); return ch; }
+function chSaveSoon() { if (Object.keys(occupancy).length + Object.keys(freeTrailers).length + Object.keys(dockOccupancy).length > 0) chPrune(); chPending = true; clearTimeout(chTimer); chTimer = setTimeout(async () => { try { await backendSave('saveChausseaPlan', 'chausseaPlan', chausseaPlan); } finally { chPending = false; } }, 600); }
 function chSyncText() { return hasPermission('chausseaPlan') ? '' : 'Lecture seule'; }
 function chRefresh() {
   const m = document.getElementById('ch-modal'); if (!m || !m.classList.contains('open')) return;
@@ -3318,7 +3323,7 @@ function openChausseaModal() {
     });
     m.addEventListener('change', e => { if (e.target.dataset && e.target.dataset.f === 'p') setTimeout(chRender, 700); });
   }
-  m.classList.add('open'); chRender();
+  m.classList.add('open'); if (hasPermission('chausseaPlan') && Object.keys(occupancy).length && chPrune()) chSaveSoon(); chRender();
 }
 document.getElementById('btn-lp-chaussea').onclick = openChausseaModal;
 
@@ -4911,7 +4916,7 @@ function renderListPanel() {
           <button class="lp-icon-btn" data-action="detail" title="Voir le détail">👁️</button>
         </div>
       </div>
-      ${chBadge(it) ? `<div class="lp-meta" style="font-weight:700;color:#60a5fa;">${chBadge(it)}</div>` : ''}
+      ${chBadge(it) ? `<div style="display:inline-block;margin:4px 0;padding:3px 9px;border-radius:8px;background:#ea580c;color:#fff;font-size:12px;font-weight:800;letter-spacing:.02em;">${chBadge(it)}</div>` : ''}
       ${(it.comments && it.comments.length) ? `<div class="lp-meta">💬 ${it.comments[it.comments.length-1].text}</div>` : ''}
     `;
     const targetKey = it._target.type === 'spot' ? 'spot-' + it._target.id : (it._target.type === 'dock' ? 'dock-' + it._target.id : 'free-' + it._target.id);
