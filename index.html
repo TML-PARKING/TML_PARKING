@@ -3281,7 +3281,12 @@ const chPlanOf = it => (it && it.trailer && chausseaPlan[it.trailer]) || null;
 let chTimer = null;
 function chPrune() { const ok = chAllNums(); let ch = false; Object.keys(chausseaPlan).forEach(k => { if (!ok[k]) { delete chausseaPlan[k]; ch = true; } }); return ch; }
 function chSaveSoon() { if (Object.keys(occupancy).length + Object.keys(freeTrailers).length + Object.keys(dockOccupancy).length > 0) chPrune(); chPending = true; clearTimeout(chTimer); chTimer = setTimeout(async () => { try { await backendSave('saveChausseaPlan', 'chausseaPlan', chausseaPlan); } finally { chPending = false; } }, 600); }
-function chSyncText() { return hasPermission('chausseaPlan') ? '' : 'Lecture seule'; }
+function chSyncText() {
+  const s = chausseaSync, ro = hasPermission('chausseaPlan') ? '' : 'Lecture seule · ';
+  if (!s) return ro;
+  const t = s.at ? new Date(s.at).toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' }) : '';
+  return ro + (s.ok ? '📊 Excel synchronisé à ' + t : '⚠️ Excel : ' + (s.err || 'erreur'));
+}
 function chRefresh() {
   const m = document.getElementById('ch-modal'); if (!m || !m.classList.contains('open')) return;
   if (m.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) { document.getElementById('ch-sync').textContent = chSyncText(); return; }
@@ -3317,7 +3322,7 @@ function openChausseaModal() {
       const t = e.target; if (!t.dataset || !t.dataset.k) return;
       const k = t.dataset.k, f = t.dataset.f; const cur = Object.assign({ p: null, d: '', n: '' }, chausseaPlan[k] || {});
       if (f === 'p') { const v = parseInt(t.value, 10); cur.p = isFinite(v) && v > 0 ? v : null; } else if (f === 'd') cur.d = t.value || ''; else cur.n = t.value;
-      chausseaPlan[k] = cur; chSaveSoon();
+      if (cur.p == null && !cur.d && !cur.n && !cur.c) delete chausseaPlan[k]; else chausseaPlan[k] = cur; chSaveSoon();
     });
     m.addEventListener('change', e => { if (e.target.dataset && e.target.dataset.f === 'p') setTimeout(chRender, 700); });
   }
