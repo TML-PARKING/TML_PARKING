@@ -2947,7 +2947,7 @@ document.querySelectorAll('#db-kind-tabs .kind-tab').forEach(b => b.onclick = ()
   document.getElementById('db-panel-search').placeholder = dbKind === 'vehicle' ? 'Rechercher n° camion...' : 'Rechercher n° remorque...';
   renderDbPanel();
 });
-const exGroup = it => isTractor(it.trailer) ? 'tractor' : (kindOf(it) === 'vehicle' ? (itemVtype(it) === 'Fourgon' ? 'van' : 'vehicle') : 'trailer');
+const exGroup = it => { if (isTractor(it.trailer)) return 'tractor'; const v = itemVtype(it); return v === 'Fourgon' ? 'van' : v === 'Camion' ? 'vehicle' : (kindOf(it) === 'vehicle' ? 'vehicle' : 'trailer'); }; // le TYPE décide de la section (un fourgon ou camion enregistré comme « remorque » va quand même dans sa section)
 // Cellule « CT » : OK / Bientôt / Expiré + date d'échéance
 function exCtCell(it) {
   const e = it.trailer ? trailerDB[it.trailer] : null, st = e ? getCtStatus(e.ctExpiryDate) : null;
