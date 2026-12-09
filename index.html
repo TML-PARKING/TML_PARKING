@@ -3322,7 +3322,7 @@ function openChausseaModal() {
       const t = e.target; if (!t.dataset || !t.dataset.k) return;
       const k = t.dataset.k, f = t.dataset.f; const cur = Object.assign({ p: null, d: '', n: '' }, chausseaPlan[k] || {});
       if (f === 'p') { const v = parseInt(t.value, 10); cur.p = isFinite(v) && v > 0 ? v : null; } else if (f === 'd') cur.d = t.value || ''; else cur.n = t.value;
-      if (cur.p == null && !cur.d && !cur.n && !cur.c) delete chausseaPlan[k]; else chausseaPlan[k] = cur; chSaveSoon();
+      if (cur.p == null && !cur.d && !cur.n && !cur.c && !cur.x) delete chausseaPlan[k]; else chausseaPlan[k] = cur; chSaveSoon();
     });
     m.addEventListener('change', e => { if (e.target.dataset && e.target.dataset.f === 'p') setTimeout(chRender, 700); });
   }
